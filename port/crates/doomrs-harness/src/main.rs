@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod levelmode;
+mod viewmode;
 mod mathmode;
 mod patchmode;
 mod script;
@@ -46,7 +47,7 @@ fn main() -> ExitCode {
         }
     };
     let mode = MODES[sc.mode];
-    if mode != "math" && mode != "wad" && mode != "texture" && mode != "patch" && mode != "level" {
+    if mode != "math" && mode != "wad" && mode != "texture" && mode != "patch" && mode != "level" && mode != "view" {
         eprintln!("doomrs-harness: mode '{mode}' is not implemented yet");
         return ExitCode::from(3);
     }
@@ -72,6 +73,8 @@ fn main() -> ExitCode {
         texturemode::run(&sc, &mut out)
     } else if mode == "patch" {
         patchmode::run(&sc, &mut out, &mut fullbuf)
+    } else if mode == "view" {
+        viewmode::run(&sc, &mut out, &mut fullbuf).map(|f| frames = f)
     } else if mode == "level" {
         levelmode::run(&sc, &mut out, &mut fullbuf).map(|f| frames = f)
     } else {

@@ -15,6 +15,7 @@ pub mod level;
 pub mod maputl;
 pub mod random;
 pub mod rdata;
+pub mod render;
 pub mod sight;
 pub mod sounds;
 pub mod tables;

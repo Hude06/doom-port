@@ -7,6 +7,7 @@
 
 pub mod angle;
 pub mod fixed;
+pub mod level;
 pub mod maputl;
 pub mod random;
 pub mod rdata;

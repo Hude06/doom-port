@@ -3,8 +3,12 @@
 //! Same command line and same trace as the reference (ref/build/doomref).
 //! Exit code 3 means "this mode is not implemented yet": checks report the
 //! case as skipped, not failed.
+//!
+//! `--partial` (first) also runs modes that are only partly ported (level:
+//! geometry lines only); their traces end early and are for debugging.
 #![forbid(unsafe_code)]
 
+mod levelmode;
 mod mathmode;
 mod patchmode;
 mod script;
@@ -21,12 +25,17 @@ use script::MODES;
 fn main() -> ExitCode {
     let mut args: Vec<Vec<u8>> = std::env::args_os().map(OsStringExt::into_vec).collect();
     let mut full: Option<Vec<u8>> = None;
+    let mut partial = false;
+    if args.len() > 1 && args[1] == b"--partial" {
+        partial = true;
+        args.remove(1);
+    }
     if args.len() > 2 && args[1] == b"--full" {
         full = Some(args[2].clone());
         args.drain(1..3);
     }
     if args.len() != 4 {
-        eprintln!("usage: doomrs-harness [--full FILE] <wad-dir> <script> <out>");
+        eprintln!("usage: doomrs-harness [--partial] [--full FILE] <wad-dir> <script> <out>");
         return ExitCode::from(2);
     }
     let path = |b: &[u8]| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b));
@@ -45,7 +54,8 @@ fn main() -> ExitCode {
         }
     };
     let mode = MODES[sc.mode];
-    if mode != "math" && mode != "wad" && mode != "texture" && mode != "patch" {
+    let partly = partial && mode == "level";
+    if !partly && mode != "math" && mode != "wad" && mode != "texture" && mode != "patch" {
         eprintln!("doomrs-harness: mode '{mode}' is not implemented yet");
         return ExitCode::from(3);
     }
@@ -64,7 +74,9 @@ fn main() -> ExitCode {
     }
 
     let mut fullbuf: Option<Vec<u8>> = full.as_ref().map(|_| Vec::new());
-    let res = if mode == "math" {
+    let res = if mode == "level" {
+        levelmode::run(&sc, &mut out, &mut fullbuf)
+    } else if mode == "math" {
         mathmode::run(&sc, &mut out).map_err(wadmode::Stop::Die)
     } else if mode == "texture" {
         texturemode::run(&sc, &mut out)

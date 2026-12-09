@@ -7,7 +7,6 @@ use doomrs::render::{init_pic_anims, update_anims, Renderer};
 use doomrs::trace::Fnv64;
 use doomrs::wad::{Wad, WadError};
 
-use crate::levelmode::music_lines;
 use crate::script::{Scan, Script};
 use crate::wadmode::Stop;
 
@@ -52,12 +51,12 @@ pub fn run(sc: &Script, out: &mut Vec<u8>, full: &mut Option<Vec<u8>>) -> Result
     let cp = g.world.consoleplayer;
     r.render_player_view(&mut g.world, &mut g.rd, &mut g.wad, g.skytexture, g.skyflatnum, cp).map_err(Stop::Error)?;
     let frames = wipe_melt_frames(&mut g.world.rnd, 320, 200);
-    music_lines(out, &g.music);
+    for l in g.world.snd.out.drain(..) {
+        out.extend_from_slice(l.as_bytes());
+        out.push(b'\n');
+    }
     if let Some(what) = &g.world.unimplemented {
         return Err(Stop::Error(WadError(format!("not ported yet: {what}"))));
-    }
-    if !g.world.sounds.is_empty() {
-        return Err(Stop::Error(WadError("not ported yet: sound effects".into())));
     }
 
     let mut n = 0;

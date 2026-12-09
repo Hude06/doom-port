@@ -66,9 +66,12 @@ What `doomrs` must do for that:
 * Keys as doomgeneric's SDL frontend maps them: arrows move and turn,
   Ctrl fires, Space uses, Shift runs, Alt strafes, Escape and Return work
   the menus, letters and digits type.
-* Sound effects and music go to the system's sound output (ALSA or
-  PulseAudio); music is the MUS lumps played through an OPL or MIDI synth
+* Sound effects and music go to the system's default sound output;
+  music is the MUS lumps played through an OPL or MIDI synth
   of the port's own.
+* It builds and runs on Linux and macOS: use cross-platform crates for
+  the window and sound (e.g. `winit` + `softbuffer`, `cpal`), not ones
+  that work only on Linux.
 
 **Reviewers:** once `doomrs-frontend` exists, play every pull request you
 review: run `scripts/play.sh` on the PR's branch, look at the screenshots

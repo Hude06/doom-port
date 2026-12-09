@@ -249,7 +249,7 @@ tasks:
       level: 3
       group: "frontend"
       blocked_by: [port-game-play]
-      statement: "Add a crate port/crates/doomrs-frontend with a doomrs binary that runs the engine in a window at the original 35 tics per second, maps the keyboard to Doom keys, and plays sound effects (DMX lumps) and music (MUS lumps) out loud. README.md, 'Playing it', says exactly what it must do (command line, window scaling, keys, sound output). Its dependencies must be vendored in port/vendor; it may link the system libraries of the play image (X11, Wayland, ALSA, PulseAudio, SDL2). The play check runs it on a virtual screen and compares what it shows and plays with the original; run sh scripts/play.sh yourself and look at the screenshots."
+      statement: "Add a crate port/crates/doomrs-frontend with a doomrs binary that runs the engine in a window at the original 35 tics per second, maps the keyboard to Doom keys, and plays sound effects (DMX lumps) and music (MUS lumps) out loud. README.md, 'Playing it', says exactly what it must do (command line, window scaling, keys, sound output). Its dependencies must be vendored in port/vendor; it may link the system libraries of the play image (X11, Wayland, ALSA, PulseAudio, SDL2), but it must also build and run on macOS, so pick cross-platform crates for the window and sound (README.md, 'Playing it'). The play check runs it on a virtual screen and compares what it shows and plays with the original; run sh scripts/play.sh yourself and look at the screenshots."
       checks: [play]
     - id: at-parity
       title: "The whole game matches the original frame for frame"

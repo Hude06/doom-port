@@ -426,6 +426,18 @@ pub struct World {
     pub netgame: bool,
     pub nomonsters: bool,
     pub respawnmonsters: bool,
+    /// `fastparm` (or nightmare): monsters attack without pausing.
+    pub fastparm: bool,
+    /// `gametic` while `G_Ticker` runs (A_Tracer steers every 4th tic).
+    pub gametic: i32,
+    /// `viletryx`, `viletryy`, `corpsehit` of A_VileChase.
+    pub viletryx: Fixed,
+    pub viletryy: Fixed,
+    pub corpsehit: Option<usize>,
+    /// `braintargets`, `braintargeton` and A_BrainSpit's `static int easy`.
+    pub braintargets: Vec<usize>,
+    pub braintargeton: usize,
+    pub brainspit_easy: i32,
     pub leveltime: i32,
     pub totalkills: i32,
     pub totalitems: i32,
@@ -482,6 +494,14 @@ impl World {
             netgame: false,
             nomonsters: false,
             respawnmonsters: false,
+            fastparm: false,
+            gametic: 0,
+            viletryx: 0,
+            viletryy: 0,
+            corpsehit: None,
+            braintargets: Vec::new(),
+            braintargeton: 0,
+            brainspit_easy: 0,
             leveltime: 0,
             totalkills: 0,
             totalitems: 0,

@@ -20,6 +20,7 @@ pub mod inter;
 pub mod level;
 pub mod lights;
 pub mod map;
+pub mod monster;
 pub mod mainloop;
 pub mod maputl;
 pub mod mobj;

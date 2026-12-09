@@ -37,7 +37,7 @@ impl World {
             Action::BrainScream => self.a_brain_scream(id),
             Action::BrainExplode => self.a_brain_explode(id),
             Action::BrainDie => self.exit_level(),
-            other => self.missing(&format!("mobj action {other:?}")),
+            other => self.monster_action(other, id),
         }
     }
 
@@ -282,18 +282,28 @@ impl World {
         }
         // victory!
         if self.gamemode == GameMode::Commercial {
-            if self.gamemap == 7 && (ty == info::MT_FATSO || ty == info::MT_BABY) {
-                self.missing("A_BossDeath: EV_DoFloor");
-                return;
+            if self.gamemap == 7 {
+                if ty == info::MT_FATSO {
+                    self.ev_do_floor(None, 666, crate::floor::LOWER_FLOOR_TO_LOWEST);
+                    return;
+                }
+                if ty == info::MT_BABY {
+                    self.ev_do_floor(None, 667, crate::floor::RAISE_TO_TEXTURE);
+                    return;
+                }
             }
         } else {
             match self.gameepisode {
                 1 => {
-                    self.missing("A_BossDeath: EV_DoFloor");
+                    self.ev_do_floor(None, 666, crate::floor::LOWER_FLOOR_TO_LOWEST);
                     return;
                 }
-                4 if self.gamemap == 6 || self.gamemap == 8 => {
-                    self.missing("A_BossDeath: EV_DoDoor/EV_DoFloor");
+                4 if self.gamemap == 6 => {
+                    self.ev_do_door(666, VLD_BLAZEOPEN);
+                    return;
+                }
+                4 if self.gamemap == 8 => {
+                    self.ev_do_floor(None, 666, crate::floor::LOWER_FLOOR_TO_LOWEST);
                     return;
                 }
                 _ => {}

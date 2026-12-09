@@ -408,6 +408,14 @@ impl World {
 
     /// `P_SpawnMissile`.
     pub fn spawn_missile(&mut self, source: usize, dest: usize, type_: i32) -> Option<usize> {
+        let d = self.mo(dest);
+        let aim = crate::monster::Aim { x: d.x, y: d.y, z: d.z, flags: d.flags };
+        Some(self.spawn_missile_at(source, aim, type_))
+    }
+
+    /// `P_SpawnMissile` aimed at a position (`dest` may be
+    /// `P_SubstNullMobj`'s dummy).
+    pub(crate) fn spawn_missile_at(&mut self, source: usize, d: crate::monster::Aim, type_: i32) -> usize {
         let s = self.mo(source).clone();
         let th = self.spawn_mobj(s.x, s.y, s.z.wrapping_add(4 * 8 * FRACUNIT), type_);
         let info = self.mobjinfo[type_ as usize];
@@ -415,7 +423,6 @@ impl World {
             self.start_sound(SoundOrigin::Mobj(th), info.seesound);
         }
         self.mo_mut(th).target = Some(source); // where it came from
-        let d = self.mo(dest).clone();
         let mut an = point_to_angle2(s.x, s.y, d.x, d.y);
         // fuzzy player
         if d.flags & info::MF_SHADOW != 0 {
@@ -437,7 +444,7 @@ impl World {
             m.momz = d.z.wrapping_sub(s.z) / dist;
         }
         self.check_missile_spawn(th);
-        Some(th)
+        th
     }
 
     /// `P_SpawnPlayerMissile`: tries to aim at a nearby monster.

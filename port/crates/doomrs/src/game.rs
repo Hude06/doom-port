@@ -156,10 +156,9 @@ pub struct Game {
 }
 
 impl Game {
-    /// `D_DoomMain` up to (not including) `D_DoomLoop`, for an IWAD that is
-    /// already loaded. `args` is the whole command line. Returns `None`
-    /// when the command line does not start a game (`D_StartTitle`).
-    pub fn start(mut wad: Wad, iwad_name: &[u8], args: &[Vec<u8>]) -> Result<Option<Game>, WadError> {
+    /// `D_DoomMain` up to where it starts a game (`G_InitNew`) or the title
+    /// loop (`D_StartTitle`).
+    pub fn boot(mut wad: Wad, iwad_name: &[u8], args: &[Vec<u8>]) -> Result<Game, WadError> {
         let (gamemode, gameversion) = identify_version(&wad, iwad_name)?;
         let opts = Options::parse(args, gamemode);
         // R_Init
@@ -183,6 +182,14 @@ impl Game {
         g.world.has_map31 = g.wad.check_num_for_name(b"map31") >= 0;
         g.world.textureheight = g.rd.textureheight.clone();
         g.world.init_switch_list(&g.rd);
+        Ok(g)
+    }
+
+    /// `D_DoomMain` up to (not including) `D_DoomLoop`, for an IWAD that is
+    /// already loaded. `args` is the whole command line. Returns `None`
+    /// when the command line does not start a game (`D_StartTitle`).
+    pub fn start(wad: Wad, iwad_name: &[u8], args: &[Vec<u8>]) -> Result<Option<Game>, WadError> {
+        let mut g = Game::boot(wad, iwad_name, args)?;
         if !g.opts.autostart {
             return Ok(None);
         }
@@ -192,7 +199,13 @@ impl Game {
     }
 
     /// `G_InitNew`.
-    pub fn init_new(&mut self, mut skill: i32, mut episode: i32, mut map: i32) -> Result<(), WadError> {
+    pub fn init_new(&mut self, skill: i32, episode: i32, map: i32) -> Result<(), WadError> {
+        self.init_new_settings(skill, episode, map)?;
+        self.do_load_level()
+    }
+
+    /// `G_InitNew` up to its `G_DoLoadLevel`.
+    pub fn init_new_settings(&mut self, mut skill: i32, mut episode: i32, mut map: i32) -> Result<(), WadError> {
         let w = &mut self.world;
         if skill > SK_NIGHTMARE {
             skill = SK_NIGHTMARE;
@@ -256,7 +269,7 @@ impl Game {
             }
         };
         self.skytexture = self.rd.texture_num_for_name(sky)?;
-        self.do_load_level()
+        Ok(())
     }
 
     /// `G_DoLoadLevel`.

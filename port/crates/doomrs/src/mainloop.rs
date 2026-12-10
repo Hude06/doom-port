@@ -9,10 +9,15 @@
 //! moves when the game sleeps or when the harness moves it forward.
 
 use crate::bsp::{render_player_view, ViewSize};
+use crate::display::{Melt, Video};
 use crate::finish::{self, Finale, Intermission, Next};
 use crate::game::Game;
+use crate::sounds;
 use crate::wad::WadError;
-use crate::world::{TicCmd, BT_SPECIAL, GA_COMPLETED, GA_LOADLEVEL, GA_NOTHING, GA_VICTORY, GA_WORLDDONE, MAXPLAYERS, PST_REBORN};
+use crate::world::{
+    GameMode, GameVersion, TicCmd, BT_SPECIAL, GA_COMPLETED, GA_LOADLEVEL, GA_NOTHING, GA_PLAYDEMO, GA_VICTORY,
+    GA_WORLDDONE, MAXPLAYERS, PST_LIVE, PST_REBORN,
+};
 
 pub const GS_LEVEL: i32 = 0;
 pub const GS_INTERMISSION: i32 = 1;
@@ -28,10 +33,17 @@ pub trait Hooks {
     fn build_ticcmd(&mut self, maketic: i32) -> TicCmd;
     /// `DG_HarnessAfterTicker`: called at the end of every `G_Ticker`.
     fn after_ticker(&mut self, g: &mut Game, ml: &MainLoop);
+    /// `DG_DrawFrame`: frame `framecount` is presented with these pixels
+    /// and colours (only when the main loop draws, see `MainLoop::video`).
+    fn frame(&mut self, _framecount: i32, _screen: &[u8], _pal: &[[u8; 3]; 256]) {}
+    /// Called between `S_UpdateSounds` and `D_Display`.
+    fn before_display(&mut self, _g: &mut Game) {}
 }
 
-/// The loop's state: d_loop.c's and i_timer.c's statics.
-#[derive(Clone, Debug)]
+const DEMOMARKER: u8 = 0x80;
+
+/// The loop's state: d_loop.c's and i_timer.c's statics, and the title
+/// loop and demo playback of d_main.c and g_game.c.
 pub struct MainLoop {
     /// `basetime` of i_timer.c (0: not read yet).
     basetime: u32,
@@ -53,6 +65,18 @@ pub struct MainLoop {
     /// The intermission and the finale.
     wi: Intermission,
     fin: Finale,
+    /// The pixels: `None` runs the simulation and the clock only.
+    pub video: Option<Box<Video>>,
+    /// `demosequence`, `pagetic`, `pagename`, `advancedemo` of d_main.c.
+    pub demosequence: i32,
+    pub pagetic: i32,
+    pub pagename: &'static [u8],
+    pub advancedemo: bool,
+    /// `demoplayback`, `defdemoname` and the demo lump with `demo_p`.
+    pub demoplayback: bool,
+    defdemoname: &'static [u8],
+    demo: Vec<u8>,
+    demo_p: usize,
 }
 
 impl Default for MainLoop {
@@ -77,7 +101,145 @@ impl MainLoop {
             vs: ViewSize::new(10, 0),
             wi: Intermission::default(),
             fin: Finale::default(),
+            video: None,
+            demosequence: 0,
+            pagetic: 0,
+            pagename: b"",
+            advancedemo: false,
+            demoplayback: false,
+            defdemoname: b"",
+            demo: Vec::new(),
+            demo_p: 0,
         }
+    }
+
+    /// `D_StartTitle`.
+    pub fn start_title(&mut self, g: &mut Game) {
+        g.world.gameaction = GA_NOTHING;
+        self.demosequence = -1;
+        self.advancedemo = true;
+    }
+
+    /// `D_DoAdvanceDemo`.
+    fn do_advance_demo(&mut self, g: &mut Game) -> Result<(), WadError> {
+        let cp = g.world.consoleplayer;
+        g.world.players[cp].playerstate = PST_LIVE; // not reborn
+        self.advancedemo = false;
+        g.world.gameaction = GA_NOTHING;
+        let commercial = g.world.gamemode == GameMode::Commercial;
+        self.demosequence = if matches!(g.world.gameversion, GameVersion::Ultimate | GameVersion::Final) {
+            (self.demosequence + 1) % 7
+        } else {
+            (self.demosequence + 1) % 6
+        };
+        match self.demosequence {
+            0 => {
+                self.pagetic = if commercial { 35 * 11 } else { 170 };
+                self.gamestate = GS_DEMOSCREEN;
+                self.pagename = b"TITLEPIC";
+                g.change_music(if commercial { sounds::MUS_DM2TTL } else { sounds::MUS_INTRO }, false)?;
+            }
+            1 => self.defered_play_demo(g, b"demo1"),
+            2 => {
+                self.pagetic = 200;
+                self.gamestate = GS_DEMOSCREEN;
+                self.pagename = b"CREDIT";
+            }
+            3 => self.defered_play_demo(g, b"demo2"),
+            4 => {
+                self.gamestate = GS_DEMOSCREEN;
+                if commercial {
+                    self.pagetic = 35 * 11;
+                    self.pagename = b"TITLEPIC";
+                    g.change_music(sounds::MUS_DM2TTL, false)?;
+                } else {
+                    self.pagetic = 200;
+                    self.pagename = if g.world.gamemode == GameMode::Retail { b"CREDIT" } else { b"HELP2" };
+                }
+            }
+            5 => self.defered_play_demo(g, b"demo3"),
+            6 => self.defered_play_demo(g, b"demo4"),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// `G_DeferedPlayDemo`.
+    fn defered_play_demo(&mut self, g: &mut Game, name: &'static [u8]) {
+        self.defdemoname = name;
+        g.world.gameaction = GA_PLAYDEMO;
+    }
+
+    /// `G_DoPlayDemo`.
+    fn do_play_demo(&mut self, g: &mut Game) -> Result<(), WadError> {
+        g.world.gameaction = GA_NOTHING;
+        let lump = g.wad.get_num_for_name(self.defdemoname)?;
+        self.demo = g.wad.cache_lump_num(lump)?.to_vec();
+        // Zone padding: reads past the lump's end see zeros.
+        self.demo.extend_from_slice(&[0; 256]);
+        let d = &self.demo;
+        let demoversion = d[0];
+        if demoversion != 109 {
+            g.world.missing(&format!("G_DoPlayDemo: demo version {demoversion}"));
+            return Ok(());
+        }
+        let (skill, episode, map) = (i32::from(d[1]), i32::from(d[2]), i32::from(d[3]));
+        g.world.deathmatch = i32::from(d[4]);
+        g.opts.respawnparm = d[5] != 0;
+        g.opts.fastparm = d[6] != 0;
+        g.opts.nomonsters = d[7] != 0;
+        g.world.nomonsters = d[7] != 0;
+        g.world.consoleplayer = usize::from(d[8]);
+        for i in 0..MAXPLAYERS {
+            g.world.playeringame[i] = d[9 + i] != 0;
+        }
+        self.demo_p = 13;
+        if g.world.playeringame[1] {
+            g.world.missing("G_DoPlayDemo: net demo");
+            return Ok(());
+        }
+        // G_InitNew, its G_DoLoadLevel as the main loop does it.
+        self.demoplayback = false;
+        g.init_new_settings(skill, episode, map)?;
+        self.do_load_level(g)?;
+        self.demoplayback = true;
+        Ok(())
+    }
+
+    /// `G_ReadDemoTiccmd`.
+    fn read_demo_ticcmd(&mut self, g: &mut Game, cmd: &mut TicCmd) {
+        if self.demo[self.demo_p] == DEMOMARKER {
+            // end of demo data stream
+            self.check_demo_status(g);
+            return;
+        }
+        let d = &self.demo[self.demo_p..self.demo_p + 4];
+        cmd.forwardmove = d[0] as i8;
+        cmd.sidemove = d[1] as i8;
+        cmd.angleturn = (u16::from(d[2]) << 8) as i16;
+        cmd.buttons = d[3];
+        self.demo_p += 4;
+    }
+
+    /// `G_CheckDemoStatus` (playback only).
+    fn check_demo_status(&mut self, g: &mut Game) -> bool {
+        if self.demoplayback {
+            self.demoplayback = false;
+            g.world.netgame = false;
+            g.world.deathmatch = 0;
+            for i in 1..MAXPLAYERS {
+                g.world.playeringame[i] = false;
+            }
+            g.opts.respawnparm = false;
+            g.opts.fastparm = false;
+            g.opts.nomonsters = false;
+            g.world.nomonsters = false;
+            g.world.consoleplayer = 0;
+            // D_AdvanceDemo
+            self.advancedemo = true;
+            return true;
+        }
+        false
     }
 
     fn get_ticks(&mut self, g: &Game) -> u32 {
@@ -183,6 +345,10 @@ impl MainLoop {
             counts -= 1;
             let slot = self.gametic as usize % BACKUPTICS;
             let cmd = self.ticdata[slot];
+            // RunTic
+            if self.advancedemo {
+                self.do_advance_demo(g)?;
+            }
             self.g_ticker(g, cmd, hooks)?;
             self.gametic += 1;
             g.gametic = self.gametic;
@@ -222,6 +388,7 @@ impl MainLoop {
                     }
                 }
                 GA_VICTORY => self.start_finale(g)?,
+                GA_PLAYDEMO => self.do_play_demo(g)?,
                 GA_WORLDDONE => {
                     // G_DoWorldDone
                     self.gamestate = GS_LEVEL;
@@ -234,13 +401,29 @@ impl MainLoop {
                     return Ok(());
                 }
             }
+            if g.world.unimplemented.is_some() {
+                return Ok(());
+            }
+        }
+        // P_SpawnPlayer's ST_Start and HU_Start
+        if let Some(owned) = g.world.st_start.take() {
+            if let Some(v) = self.video.as_deref_mut() {
+                if let Some(p) = v.st.start(&g.world, owned) {
+                    v.set_palette(p);
+                }
+                v.hu.start();
+            }
         }
         // get commands
         for i in 0..MAXPLAYERS {
             if g.world.playeringame[i] {
                 // netcmds: only the console player's is built; the others
                 // are zero.
-                g.world.players[i].cmd = if i == g.world.consoleplayer { cmd } else { TicCmd::default() };
+                let mut c = if i == g.world.consoleplayer { cmd } else { TicCmd::default() };
+                if self.demoplayback {
+                    self.read_demo_ticcmd(g, &mut c);
+                }
+                g.world.players[i].cmd = c;
                 // check for turbo cheats: forwardmove > TURBOTHRESHOLD
                 if i32::from(g.world.players[i].cmd.forwardmove) > 0x32 {
                     g.world.missing("turbo message");
@@ -256,9 +439,14 @@ impl MainLoop {
             // P_Ticker
             g.world.ticker();
             // ST_Ticker: st_randomnumber = M_Random ()
-            g.world.rnd.m_random();
-            // HU_Ticker: the message is shown, and taken from the player.
-            g.world.players[cp].message = None;
+            let r = g.world.rnd.m_random();
+            if let Some(v) = self.video.as_deref_mut() {
+                v.st.ticker(&g.world, r);
+                v.hu.ticker(&mut g.world);
+            } else {
+                // HU_Ticker: the message is shown, and taken from the player.
+                g.world.players[cp].message = None;
+            }
         } else if self.gamestate == GS_INTERMISSION {
             if self.wi.ticker(g)? == Next::WorldDone && finish::world_done(g) {
                 self.start_finale(g)?;
@@ -268,7 +456,11 @@ impl MainLoop {
                 self.wipegamestate = -1;
             }
         } else {
-            g.world.missing("G_Ticker: demo screen");
+            // D_PageTicker
+            self.pagetic -= 1;
+            if self.pagetic < 0 {
+                self.advancedemo = true;
+            }
         }
         hooks.after_ticker(g, self);
         Ok(())
@@ -291,10 +483,20 @@ impl MainLoop {
         Ok(())
     }
 
-    /// `D_Display` as far as the simulation and the clock see it: the 3D
-    /// view (it marks lines seen for the automap), the wipe's random numbers
-    /// and sleeps, and the frames presented.
-    pub fn display(&mut self, g: &mut Game) {
+    /// `D_Display`. Without `video`, only what the simulation and the
+    /// clock see: the 3D view (it marks lines seen for the automap), the
+    /// wipe's random numbers and sleeps, and the frames presented.
+    pub fn display(&mut self, g: &mut Game, hooks: &mut dyn Hooks) -> Result<(), WadError> {
+        let Some(mut v) = self.video.take() else {
+            self.display_sim(g);
+            return Ok(());
+        };
+        let r = self.display_video(g, hooks, &mut v);
+        self.video = Some(v);
+        r
+    }
+
+    fn display_sim(&mut self, g: &mut Game) {
         let wipe = self.gamestate != self.wipegamestate;
         if self.gamestate == GS_LEVEL && self.gametic != 0 {
             let cp = g.world.consoleplayer;
@@ -305,9 +507,20 @@ impl MainLoop {
             self.framecount += 1;
             return;
         }
-        // wipe update
-        let mut wipestart = self.get_time(g) - 1;
         let mut melt = Melt::default();
+        self.wipe_loop(g, &mut melt, None, |_, _| {});
+    }
+
+    /// The wipe loop of `D_Display`: melts until done, presenting a frame
+    /// after every step.
+    fn wipe_loop(
+        &mut self,
+        g: &mut Game,
+        melt: &mut Melt,
+        mut screen: Option<&mut [u8]>,
+        mut present: impl FnMut(i32, Option<&[u8]>),
+    ) {
+        let mut wipestart = self.get_time(g) - 1;
         loop {
             let mut nowtime;
             let mut tics;
@@ -320,12 +533,75 @@ impl MainLoop {
                 }
             }
             wipestart = nowtime;
-            let done = melt.screen_wipe(&mut g.world.rnd, 320, 200, tics);
+            let done = melt.screen_wipe(&mut g.world.rnd, screen.as_deref_mut(), 320, 200, tics);
+            present(self.framecount, screen.as_deref());
             self.framecount += 1;
             if done {
                 break;
             }
         }
+    }
+
+    fn display_video(&mut self, g: &mut Game, hooks: &mut dyn Hooks, v: &mut Video) -> Result<(), WadError> {
+        // (setsizeneeded is false: D_DoomLoop ran R_ExecuteSetViewSize.)
+        let viewheight = 168;
+        let automapactive = false;
+        // save the current screen if about to wipe
+        let wipe = self.gamestate != self.wipegamestate;
+        let wipe_start = if wipe { Some(v.r.screen.clone()) } else { None };
+        if self.gamestate == GS_LEVEL && self.gametic != 0 {
+            v.hu.erase();
+        }
+        // do buffered drawing
+        match self.gamestate {
+            GS_LEVEL => {
+                if self.gametic != 0 {
+                    let redrawsbar = wipe || (viewheight != 200 && v.fullscreen);
+                    let fullscreen = viewheight == 200;
+                    let (st, screen) = (&mut v.st, &mut v.r.screen);
+                    if let Some(p) = st.drawer(screen, &g.world, fullscreen, redrawsbar, automapactive)? {
+                        v.set_palette(p);
+                    }
+                    v.fullscreen = fullscreen;
+                }
+            }
+            GS_INTERMISSION => g.world.missing("WI_Drawer"),
+            GS_FINALE => g.world.missing("F_Drawer"),
+            _ => v.draw_page(g, self.pagename)?,
+        }
+        if g.world.unimplemented.is_some() {
+            return Ok(());
+        }
+        // draw the view directly
+        if self.gamestate == GS_LEVEL && self.gametic != 0 {
+            v.render_view(g)?;
+            v.hu.drawer(&mut v.r.screen)?;
+        }
+        // clean up border stuff
+        if self.gamestate != v.oldgamestate && self.gamestate != GS_LEVEL {
+            v.set_palette(0);
+        }
+        // (R_FillBackScreen and R_DrawViewBorder draw nothing when the view
+        // is as wide as the screen.)
+        v.oldgamestate = self.gamestate;
+        self.wipegamestate = self.gamestate;
+        // (not paused; the menu is not active, M_Drawer draws nothing)
+        let Some(start) = wipe_start else {
+            // normal update
+            hooks.frame(self.framecount, &v.r.screen, &v.pal);
+            self.framecount += 1;
+            return Ok(());
+        };
+        // wipe update: wipe_EndScreen, then the start screen comes back
+        let mut melt = Melt::with_screens(&start, &v.r.screen);
+        v.r.screen.copy_from_slice(&start);
+        let pal = v.pal;
+        self.wipe_loop(g, &mut melt, Some(&mut v.r.screen), |n, s| {
+            if let Some(s) = s {
+                hooks.frame(n, s, &pal);
+            }
+        });
+        Ok(())
     }
 
     /// `doomgeneric_Tick`.
@@ -335,8 +611,8 @@ impl MainLoop {
             return Ok(());
         }
         g.world.update_sounds();
-        self.display(g);
-        Ok(())
+        hooks.before_display(g);
+        self.display(g, hooks)
     }
 
     /// `D_DoomLoop` up to and including its first `doomgeneric_Tick`.
@@ -345,60 +621,6 @@ impl MainLoop {
         // D_StartGameLoop
         self.lasttime = self.adjusted_time(g);
         self.tick(g, hooks)
-    }
-}
-
-/// The melt of f_wipe.c (`wipe_ScreenWipe` with `wipe_Melt`), without
-/// the pixels.
-#[derive(Default)]
-struct Melt {
-    go: bool,
-    y: Vec<i32>,
-}
-
-impl Melt {
-    fn screen_wipe(&mut self, rnd: &mut crate::random::Random, width: i32, height: i32, ticks: i32) -> bool {
-        // initial stuff
-        if !self.go {
-            self.go = true;
-            // wipe_initMelt: setup initial column positions
-            // (y<0 => not ready to scroll yet)
-            let w = width as usize;
-            self.y = vec![0; w];
-            self.y[0] = -(rnd.m_random() % 16);
-            for i in 1..w {
-                let r = (rnd.m_random() % 3) - 1;
-                self.y[i] = self.y[i - 1] + r;
-                if self.y[i] > 0 {
-                    self.y[i] = 0;
-                } else if self.y[i] == -16 {
-                    self.y[i] = -15;
-                }
-            }
-        }
-        // wipe_doMelt on width/2 columns (the screen as shorts)
-        let mut done = true;
-        let mut ticks = ticks;
-        while ticks > 0 {
-            ticks -= 1;
-            for yi in self.y.iter_mut().take(width as usize / 2) {
-                if *yi < 0 {
-                    *yi += 1;
-                    done = false;
-                } else if *yi < height {
-                    let mut dy = if *yi < 16 { *yi + 1 } else { 8 };
-                    if *yi + dy >= height {
-                        dy = height - *yi;
-                    }
-                    *yi += dy;
-                    done = false;
-                }
-            }
-        }
-        if done {
-            self.go = false;
-        }
-        !self.go
     }
 }
 

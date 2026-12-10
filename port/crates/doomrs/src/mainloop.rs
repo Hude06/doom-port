@@ -404,9 +404,8 @@ impl MainLoop {
                 return Ok(true); // automap ate it
             }
         }
-        if self.gamestate == GS_FINALE && ev.kind == EV_KEYDOWN {
-            g.world.missing("F_Responder");
-            return Ok(true);
+        if self.gamestate == GS_FINALE && self.fin.responder(g, ev.kind == EV_KEYDOWN) {
+            return Ok(true); // finale ate the event
         }
         Ok(self.input.game_key(ev))
     }
@@ -514,10 +513,18 @@ impl MainLoop {
             match g.world.gameaction {
                 GA_LOADLEVEL => self.do_load_level(g)?,
                 GA_COMPLETED => {
-                    // G_DoCompleted
-                    if let Some(wm) = finish::do_completed(g) {
+                    // G_DoCompleted (AM_Stop comes after G_PlayerFinishLevel
+                    // there; neither touches what the other does)
+                    if self.automap.automapactive {
+                        self.automap.stop();
+                        self.am_stopped(g)?;
+                    }
+                    if let Some(wm) = finish::do_completed(g, self.wi.next_map()) {
                         self.gamestate = GS_INTERMISSION;
-                        self.wi.start(g, wm);
+                        self.viewactive = false;
+                        self.automap.automapactive = false;
+                        g.world.automapactive = false;
+                        self.wi.start(g, wm)?;
                     }
                 }
                 GA_VICTORY => self.start_finale(g)?,
@@ -528,6 +535,7 @@ impl MainLoop {
                     g.world.gamemap = self.wi.next_map() + 1;
                     self.do_load_level(g)?;
                     g.world.gameaction = GA_NOTHING;
+                    self.viewactive = true;
                 }
                 other => {
                     g.world.missing(&format!("gameaction {other}"));
@@ -623,6 +631,9 @@ impl MainLoop {
     /// `F_StartFinale`.
     fn start_finale(&mut self, g: &mut Game) -> Result<(), WadError> {
         self.gamestate = GS_FINALE;
+        self.viewactive = false;
+        self.automap.automapactive = false;
+        g.world.automapactive = false;
         self.fin.start(g)
     }
 
@@ -729,8 +740,12 @@ impl MainLoop {
                     v.fullscreen = fullscreen;
                 }
             }
-            GS_INTERMISSION => g.world.missing("WI_Drawer"),
-            GS_FINALE => g.world.missing("F_Drawer"),
+            GS_INTERMISSION => self.wi.drawer(&mut v.r.screen, g.world.gamemode)?,
+            GS_FINALE => {
+                self.fin.drawer(&mut v.r.screen, g, v.hu.font())?;
+                // F_BunnyScroll's sounds start while drawing
+                hooks.before_display(g);
+            }
             _ => v.draw_page(g, self.pagename)?,
         }
         if g.world.unimplemented.is_some() {

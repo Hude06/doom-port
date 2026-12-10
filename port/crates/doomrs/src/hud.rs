@@ -264,6 +264,11 @@ impl Hud {
         })
     }
 
+    /// `hu_font`.
+    pub fn font(&self) -> &[Patch] {
+        &self.font
+    }
+
     /// `HU_Start`.
     pub fn start(&mut self, w: &World) {
         self.message_on = false;

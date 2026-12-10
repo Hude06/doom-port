@@ -14,6 +14,7 @@ pub mod doors;
 pub mod display;
 pub mod dump;
 pub mod enemy;
+pub mod finale_text;
 pub mod finish;
 pub mod fixed;
 pub mod floor;

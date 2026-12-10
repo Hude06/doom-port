@@ -156,6 +156,9 @@ makes those reads deterministic, and the port must give the same results:
 * every zone block is followed by 256 zero bytes, so reading past the end
   of a lump, a cached patch or a composite texture (e.g. drawing a column
   taller than its patch) reads zeros;
+* `R_RenderSegLoop` looks up `finetangent` with the angle wrapped to the
+  table (`angle & (FINEANGLES/2-1)`): for a wall seen nearly edge-on the
+  angle can reach `FINEANGLES-1`, and the original read past the table;
 * signed integer overflow wraps (`-fwrapv`). In Rust use `wrapping_*`
   where the C wraps: release builds keep overflow checks on.
 

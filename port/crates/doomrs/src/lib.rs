@@ -34,6 +34,7 @@ pub mod plats;
 pub mod pspr;
 pub mod random;
 pub mod rdata;
+pub mod saveg;
 pub mod render;
 pub mod sight;
 pub mod sound;

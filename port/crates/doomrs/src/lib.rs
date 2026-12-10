@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 pub mod angle;
+pub mod automap;
 pub mod bsp;
 pub mod ceiling;
+pub mod cheats;
 pub mod doors;
 pub mod display;
 pub mod dump;
@@ -18,6 +20,7 @@ pub mod floor;
 pub mod game;
 pub mod hud;
 pub mod info;
+pub mod input;
 pub mod inter;
 pub mod level;
 pub mod lights;

@@ -300,6 +300,11 @@ impl StatusBar {
         pal
     }
 
+    /// `ST_Responder`'s `AM_MSGENTERED`: the bar is redrawn.
+    pub fn automap_entered(&mut self) {
+        self.firsttime = true;
+    }
+
     /// `ST_calcPainOffset`.
     fn calc_pain_offset(&mut self, w: &World) -> i32 {
         let plyr = &w.players[w.consoleplayer];

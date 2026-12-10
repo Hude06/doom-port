@@ -20,6 +20,8 @@ pub enum MusicEvent {
     Play { looping: bool },
     Stop,
     Unregister,
+    Pause,
+    Resume,
 }
 
 /// The command-line options `D_DoomMain` reads for a game.
@@ -149,6 +151,8 @@ pub struct Game {
     pub music: Vec<MusicEvent>,
     /// `mus_playing`: the music number playing.
     pub mus_playing: Option<i32>,
+    /// `mus_paused`.
+    pub mus_paused: bool,
     pub skytexture: i32,
     pub skyflatnum: i32,
     /// `gametic`.
@@ -172,6 +176,7 @@ impl Game {
             opts,
             music: Vec::new(),
             mus_playing: None,
+            mus_paused: false,
             skytexture: 0,
             skyflatnum: 0,
             gametic: 0,
@@ -354,6 +359,8 @@ impl Game {
         // kill all playing sounds at start of level
         //  (trust me - a good idea)
         self.world.stop_all_channels();
+        // start new music for the level
+        self.mus_paused = false;
         let w = &self.world;
         let mnum = if w.gamemode == GameMode::Commercial {
             sounds::MUS_RUNNIN + w.gamemap - 1
@@ -410,15 +417,36 @@ impl Game {
             MusicEvent::Register { len, hash } => format!("M register {len} {hash:016x}"),
             MusicEvent::Play { looping } => format!("M play {}", i32::from(*looping)),
             MusicEvent::Stop => "M stop".to_string(),
+            MusicEvent::Pause => "M pause".to_string(),
+            MusicEvent::Resume => "M resume".to_string(),
             MusicEvent::Unregister => "M unregister".to_string(),
         };
         self.world.snd.music_line(line);
         self.music.push(e);
     }
 
+    /// `S_PauseSound`.
+    pub fn pause_sound(&mut self) {
+        if self.mus_playing.is_some() && !self.mus_paused {
+            self.push_music(MusicEvent::Pause);
+            self.mus_paused = true;
+        }
+    }
+
+    /// `S_ResumeSound`.
+    pub fn resume_sound(&mut self) {
+        if self.mus_playing.is_some() && self.mus_paused {
+            self.push_music(MusicEvent::Resume);
+            self.mus_paused = false;
+        }
+    }
+
     /// `S_StopMusic`.
     pub fn stop_music(&mut self) {
         if self.mus_playing.is_some() {
+            if self.mus_paused {
+                self.push_music(MusicEvent::Resume);
+            }
             self.push_music(MusicEvent::Stop);
             self.push_music(MusicEvent::Unregister);
             self.mus_playing = None;

@@ -54,6 +54,7 @@ pub const PW_INVULNERABILITY: usize = 0;
 pub const PW_STRENGTH: usize = 1;
 pub const PW_INVISIBILITY: usize = 2;
 pub const PW_IRONFEET: usize = 3;
+pub const PW_ALLMAP: usize = 4;
 pub const PW_INFRARED: usize = 5;
 
 pub const PS_WEAPON: usize = 0;
@@ -472,6 +473,10 @@ pub struct World {
     /// `ST_Start` and `HU_Start` are due: `P_SpawnPlayer` spawned the
     /// console player, who owned these weapons then.
     pub st_start: Option<[i32; NUMWEAPONS]>,
+    /// `automapactive` (kept by the main loop) and `P_KillMobj`'s request
+    /// to stop the automap.
+    pub automapactive: bool,
+    pub am_stop: bool,
 }
 
 impl World {
@@ -523,6 +528,8 @@ impl World {
             brain: Default::default(),
             vile: Default::default(),
             st_start: None,
+            automapactive: false,
+            am_stop: false,
         }
     }
 

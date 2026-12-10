@@ -9,9 +9,9 @@ use doomrs::game::Game;
 use doomrs::mainloop::{Hooks, MainLoop, GS_LEVEL};
 use doomrs::trace::Fnv64;
 use doomrs::wad::{Wad, WadError};
-use doomrs::world::{TicCmd, GA_NOTHING};
+use doomrs::world::GA_NOTHING;
 
-use crate::script::Script;
+use crate::script::{KeyEv, Script};
 use crate::wadmode::Stop;
 
 struct GameHooks<'a> {
@@ -19,6 +19,18 @@ struct GameHooks<'a> {
     full: &'a mut Option<Vec<u8>>,
     /// The harness tick being run (`curtick`).
     curtick: i32,
+    keys: &'a [KeyEv],
+    keypos: usize,
+    /// Number of keys whose tick has come.
+    keyavail: usize,
+}
+
+impl GameHooks<'_> {
+    fn keys_until(&mut self, tick: i32) {
+        while self.keyavail < self.keys.len() && self.keys[self.keyavail].tick <= tick {
+            self.keyavail += 1;
+        }
+    }
 }
 
 impl GameHooks<'_> {
@@ -32,9 +44,14 @@ impl GameHooks<'_> {
 }
 
 impl Hooks for GameHooks<'_> {
-    fn build_ticcmd(&mut self, _maketic: i32) -> TicCmd {
-        // G_BuildTiccmd with no keys down.
-        TicCmd::default()
+    fn get_key(&mut self) -> Option<(bool, u8)> {
+        // DG_GetKey: keys scheduled up to the current tick, one per call.
+        if self.keypos >= self.keyavail {
+            return None;
+        }
+        let k = self.keys[self.keypos];
+        self.keypos += 1;
+        Some((k.pressed, k.key as u8))
     }
 
     fn after_ticker(&mut self, g: &mut Game, _ml: &MainLoop) {
@@ -90,7 +107,7 @@ pub fn run(sc: &Script, out: &mut Vec<u8>, full: &mut Option<Vec<u8>>) -> Result
     if let Err(e) = started {
         return Err((Stop::Error(e), 0, 0));
     }
-    let mut hooks = GameHooks { out, full, curtick: 0 };
+    let mut hooks = GameHooks { out, full, curtick: 0, keys: &sc.keys, keypos: 0, keyavail: 0 };
     let fail = |g: &mut Game, hooks: &mut GameHooks, ml: &MainLoop, e: Option<WadError>, k: i32| {
         hooks.flush_sound(g);
         let e = e.unwrap_or_else(|| {
@@ -98,6 +115,7 @@ pub fn run(sc: &Script, out: &mut Vec<u8>, full: &mut Option<Vec<u8>>) -> Result
         });
         (Stop::Error(e), ml.framecount, k)
     };
+    hooks.keys_until(0);
     // doomgeneric_Create: D_DoomMain, D_DoomLoop and its first tick.
     if let Err(e) = ml.start(&mut g, &mut hooks) {
         return Err(fail(&mut g, &mut hooks, &ml, Some(e), 0));
@@ -125,6 +143,7 @@ pub fn run(sc: &Script, out: &mut Vec<u8>, full: &mut Option<Vec<u8>>) -> Result
             c += 1;
         }
         hooks.curtick = k;
+        hooks.keys_until(k);
         if let Err(e) = ml.tick(&mut g, &mut hooks) {
             return Err(fail(&mut g, &mut hooks, &ml, Some(e), k));
         }

@@ -23,6 +23,19 @@ pub struct Video {
     /// Statics of `D_Display`.
     pub(crate) oldgamestate: i32,
     pub(crate) fullscreen: bool,
+    pub(crate) viewactivestate: bool,
+    pub(crate) borderdrawcount: i32,
+    /// `screenblocks`, `screenSize`, `detailLevel` (the menu's settings).
+    pub screenblocks: i32,
+    pub detail: i32,
+    /// `R_SetViewSize`'s request: `setsizeneeded`, `setblocks`, `setdetail`.
+    pub(crate) setsizeneeded: bool,
+    setblocks: i32,
+    setdetail: i32,
+    /// The view geometry `R_ExecuteSetViewSize` set.
+    pub geom: Geometry,
+    /// `background_buffer` of r_draw.c (320 x 168).
+    background: Option<Vec<u8>>,
 }
 
 impl Video {
@@ -43,7 +56,145 @@ impl Video {
             usegamma: 0,
             oldgamestate: -1,
             fullscreen: false,
+            viewactivestate: false,
+            borderdrawcount: 0,
+            screenblocks: 10,
+            detail: 0,
+            setsizeneeded: false,
+            setblocks: 10,
+            setdetail: 0,
+            geom: Geometry::new(10, 0),
+            background: None,
         })
+    }
+
+    /// `M_SizeDisplay`.
+    pub fn size_display(&mut self, bigger: bool) {
+        let screen_size = self.screenblocks - 3;
+        if !bigger && screen_size > 0 {
+            self.screenblocks -= 1;
+        } else if bigger && screen_size < 8 {
+            self.screenblocks += 1;
+        }
+        // R_SetViewSize
+        self.setsizeneeded = true;
+        self.setblocks = self.screenblocks;
+        self.setdetail = self.detail;
+    }
+
+    /// `R_ExecuteSetViewSize`.
+    pub(crate) fn execute_set_view_size(&mut self) {
+        self.setsizeneeded = false;
+        self.r.set_view_size(self.setblocks, self.setdetail);
+        self.geom = Geometry::new(self.setblocks, self.setdetail);
+    }
+
+    /// `R_FillBackScreen`.
+    pub(crate) fn fill_back_screen(&mut self, g: &mut Game) -> Result<(), WadError> {
+        let gm = self.geom;
+        // If we are running full screen, there is no need to do any of this,
+        // and the background buffer can be freed if it was previously in use.
+        if gm.scaledviewwidth == SCREENWIDTH as i32 {
+            self.background = None;
+            return Ok(());
+        }
+        let name: &[u8] = if g.world.gamemode == crate::world::GameMode::Commercial { b"GRNROCK" } else { b"FLOOR7_2" };
+        let src = g.wad.cache_lump_name(name)?.to_vec();
+        let mut b = vec![0u8; SCREENWIDTH * SCREENHEIGHT];
+        for y in 0..SCREENHEIGHT - 32 {
+            for x in 0..SCREENWIDTH {
+                b[y * SCREENWIDTH + x] = src.get(((y & 63) << 6) + (x & 63)).copied().unwrap_or(0);
+            }
+        }
+        // Draw screen and bezel; this is done to a separate screen buffer.
+        let (vx, vy, sw, vh) = (gm.viewwindowx, gm.viewwindowy, gm.scaledviewwidth, gm.viewheight);
+        let pt = Patch::load(&mut g.wad, b"brdr_t")?;
+        for x in (0..sw).step_by(8) {
+            pt.draw(&mut b, vx + x, vy - 8)?;
+        }
+        let pb = Patch::load(&mut g.wad, b"brdr_b")?;
+        for x in (0..sw).step_by(8) {
+            pb.draw(&mut b, vx + x, vy + vh)?;
+        }
+        let pl = Patch::load(&mut g.wad, b"brdr_l")?;
+        for y in (0..vh).step_by(8) {
+            pl.draw(&mut b, vx - 8, vy + y)?;
+        }
+        let pr = Patch::load(&mut g.wad, b"brdr_r")?;
+        for y in (0..vh).step_by(8) {
+            pr.draw(&mut b, vx + sw, vy + y)?;
+        }
+        // Draw beveled edge.
+        Patch::load(&mut g.wad, b"brdr_tl")?.draw(&mut b, vx - 8, vy - 8)?;
+        Patch::load(&mut g.wad, b"brdr_tr")?.draw(&mut b, vx + sw, vy - 8)?;
+        Patch::load(&mut g.wad, b"brdr_bl")?.draw(&mut b, vx - 8, vy + vh)?;
+        Patch::load(&mut g.wad, b"brdr_br")?.draw(&mut b, vx + sw, vy + vh)?;
+        b.truncate(SCREENWIDTH * (SCREENHEIGHT - 32));
+        self.background = Some(b);
+        Ok(())
+    }
+
+    /// `R_VideoErase`.
+    pub(crate) fn video_erase(&mut self, ofs: usize, count: usize) {
+        if let Some(b) = &self.background {
+            for i in ofs..ofs + count {
+                self.r.screen[i] = b.get(i).copied().unwrap_or(0);
+            }
+        }
+    }
+
+    /// `HU_Erase`.
+    pub(crate) fn hu_erase(&mut self, automapactive: bool) {
+        let gm = self.geom;
+        let bg = self.background.as_ref();
+        let screen = &mut self.r.screen;
+        let mut erase = |ofs: usize, count: usize| {
+            if let Some(b) = bg {
+                for i in ofs..ofs + count {
+                    screen[i] = b.get(i).copied().unwrap_or(0);
+                }
+            }
+        };
+        let mut rows = |y0: i32, lh: i32| {
+            if automapactive || gm.viewwindowx == 0 {
+                return;
+            }
+            let sw = SCREENWIDTH;
+            for y in y0..y0 + lh {
+                let yoffset = y as usize * sw;
+                if y < gm.viewwindowy || y >= gm.viewwindowy + gm.viewheight {
+                    erase(yoffset, sw); // erase entire line
+                } else {
+                    // erase left border
+                    erase(yoffset, gm.viewwindowx as usize);
+                    // erase right border
+                    erase(yoffset + (gm.viewwindowx + gm.viewwidth) as usize, gm.viewwindowx as usize);
+                }
+            }
+        };
+        self.hu.erase(&mut rows);
+    }
+
+    /// `R_DrawViewBorder`.
+    pub(crate) fn draw_view_border(&mut self) {
+        let gm = self.geom;
+        if gm.scaledviewwidth == SCREENWIDTH as i32 {
+            return;
+        }
+        let sw = SCREENWIDTH;
+        let top = ((SCREENHEIGHT - 32) as i32 - gm.viewheight) as usize / 2;
+        let side = (SCREENWIDTH as i32 - gm.scaledviewwidth) as usize / 2;
+        // copy top and one line of left side
+        self.video_erase(0, top * sw + side);
+        // copy one line of right side and bottom
+        let ofs = (gm.viewheight as usize + top) * sw - side;
+        self.video_erase(ofs, top * sw + side);
+        // copy sides using wraparound
+        let mut ofs = top * sw + sw - side;
+        for _ in 1..gm.viewheight {
+            self.video_erase(ofs, side * 2);
+            ofs += sw;
+        }
     }
 
     /// `I_SetPalette` with PLAYPAL palette `n`.
@@ -69,6 +220,30 @@ impl Video {
         update_anims(&self.anims, &mut g.rd, g.world.leveltime - 1);
         let cp = g.world.consoleplayer;
         self.r.render_player_view(&mut g.world, &mut g.rd, &mut g.wad, g.skytexture, g.skyflatnum, cp)
+    }
+}
+
+/// The view window `R_ExecuteSetViewSize` and `R_InitBuffer` compute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Geometry {
+    pub scaledviewwidth: i32,
+    pub viewwidth: i32,
+    pub viewheight: i32,
+    pub viewwindowx: i32,
+    pub viewwindowy: i32,
+}
+
+impl Geometry {
+    pub fn new(setblocks: i32, setdetail: i32) -> Geometry {
+        let (scaledviewwidth, viewheight) = if setblocks == 11 {
+            (SCREENWIDTH as i32, SCREENHEIGHT as i32)
+        } else {
+            (setblocks * 32, (setblocks * 168 / 10) & !7)
+        };
+        let viewwindowx = (SCREENWIDTH as i32 - scaledviewwidth) >> 1;
+        let viewwindowy =
+            if scaledviewwidth == SCREENWIDTH as i32 { 0 } else { (SCREENHEIGHT as i32 - 32 - viewheight) >> 1 };
+        Geometry { scaledviewwidth, viewwidth: scaledviewwidth >> setdetail, viewheight, viewwindowx, viewwindowy }
     }
 }
 

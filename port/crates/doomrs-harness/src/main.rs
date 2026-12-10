@@ -53,9 +53,10 @@ fn main() -> ExitCode {
         eprintln!("doomrs-harness: mode '{mode}' is not implemented yet");
         return ExitCode::from(3);
     }
-    if mode == "game" && (!sc.keys.is_empty() || !sc.calls.is_empty()) {
-        // Keyboard input, the menus and exits come later.
-        eprintln!("doomrs-harness: game mode with keys or exits is not implemented yet");
+    // The menus (Escape and the F keys) and level exits come later.
+    let menu_key = |k: i32| k == 27 || (0x80 + 0x3b..=0x80 + 0x57).contains(&k);
+    if mode == "game" && (sc.keys.iter().any(|k| menu_key(k.key)) || !sc.calls.is_empty()) {
+        eprintln!("doomrs-harness: game mode with the menus or level exits is not implemented yet");
         return ExitCode::from(3);
     }
     let outpath = path(&args[3]);

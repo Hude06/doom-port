@@ -264,6 +264,11 @@ impl Hud {
         })
     }
 
+    /// `message_dontfuckwithme = true` (M_ChangeMessages).
+    pub fn dont_mess(&mut self) {
+        self.message_dontfuckwithme = true;
+    }
+
     /// `hu_font`.
     pub fn font(&self) -> &[Patch] {
         &self.font
